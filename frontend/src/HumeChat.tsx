@@ -5,7 +5,25 @@ import { TalkingHead } from '@met4citizen/talkinghead';
 import { HeadAudio } from '@met4citizen/headaudio/modules/headaudio.mjs';
 import juliaAvatarUrl from './assets/julia.glb';
 
-const ChatContent = ({ accessToken }: { accessToken: string }) => {
+// Utilidad para convertir base64 a ArrayBuffer
+const base64ToArrayBuffer = (base64: string) => {
+  const binaryString = window.atob(base64);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes.buffer;
+};
+
+const ChatContent = ({ 
+  accessToken, 
+  onAudioReceivedRef 
+}: { 
+  accessToken: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onAudioReceivedRef: React.MutableRefObject<((msg: any) => void) | null>;
+}) => {
   const { 
     connect, 
     disconnect, 
@@ -15,8 +33,16 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
     micFft,
     isMuted,
     unmute,
-    mute
+    mute,
+    muteAudio
   } = useVoice();
+
+  // Silenciar el audio del SDK para usar nuestro propio ruteo
+  useEffect(() => {
+    if (status.value === 'connected') {
+      muteAudio();
+    }
+  }, [status.value, muteAudio]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -24,14 +50,17 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const headAudioRef = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const nextStartTimeRef = useRef<number>(0);
 
   // Inicializar TalkingHead
   useEffect(() => {
     if (containerRef.current && !headRef.current) {
-      const head = new TalkingHead(containerRef.current, {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const head = new (TalkingHead as any)(containerRef.current, {
         showSubtitles: false,
         avatarIdle: true,
-        avatarMood: 'neutral'
+        avatarMood: 'neutral',
+        cameraView: 'upper' // Vista de la cintura para arriba
       });
       headRef.current = head;
 
@@ -53,13 +82,16 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
       try {
         if (!audioContextRef.current) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+          audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({
+            latencyHint: 'interactive'
+          });
         }
         
         const ctx = audioContextRef.current;
         await ctx.audioWorklet.addModule('/headaudio/headworklet.mjs');
         
-        const node = new HeadAudio(ctx, {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const node = new (HeadAudio as any)(ctx, {
           processorOptions: {
             visemeEventsEnabled: true
           }
@@ -69,17 +101,15 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
         
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         node.onviseme = (data: any) => {
-          // Callback de visemas detectados
-          if (data.viseme) {
-            // console.log("Visema:", data.viseme);
+          if (data.viseme !== undefined) {
+            // console.log("Visema detectado:", data.viseme);
           }
         };
 
         node.onvalue = (name: string, value: number) => {
-          // Sincronizar con TalkingHead
-          if (headRef.current) {
-            // Nota: TalkingHead aplica las expresiones/visemas
-            headRef.current.setExpression({ [name]: value });
+          if (headRef.current && headRef.current.mtAvatar && headRef.current.mtAvatar[name]) {
+            // Forma correcta de actualizar blendshapes en TalkingHead segun HeadAudio README
+            Object.assign(headRef.current.mtAvatar[name], { newvalue: value, needsUpdate: true });
           }
         };
 
@@ -93,6 +123,59 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
 
     initHeadAudio();
   }, []);
+
+  // Manejador de audio de Hume (Audio Manual)
+  useEffect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    onAudioReceivedRef.current = async (msg: any) => {
+      const ctx = audioContextRef.current;
+      const headAudio = headAudioRef.current;
+
+      if (!ctx || !headAudio || !msg.data) return;
+
+      try {
+        const arrayBuffer = base64ToArrayBuffer(msg.data);
+        const bufferToUse = arrayBuffer.byteLength % 2 === 0 
+          ? arrayBuffer 
+          : arrayBuffer.slice(0, arrayBuffer.byteLength - 1);
+
+        const int16Array = new Int16Array(bufferToUse);
+        const float32Array = new Float32Array(int16Array.length);
+        
+        for (let i = 0; i < int16Array.length; i++) {
+          float32Array[i] = int16Array[i] / 32768.0;
+        }
+
+        // Hume linear16 es 16000Hz
+        const audioBuffer = ctx.createBuffer(1, float32Array.length, 16000);
+        audioBuffer.copyToChannel(float32Array, 0);
+
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+
+        source.connect(ctx.destination);
+        source.connect(headAudio);
+
+        // Sincronizacion mas precisa
+        const currentTime = ctx.currentTime;
+        let startTime = nextStartTimeRef.current;
+        
+        if (startTime < currentTime) {
+          startTime = currentTime;
+        }
+
+        source.start(startTime);
+        nextStartTimeRef.current = startTime + audioBuffer.duration;
+
+      } catch (err) {
+        console.error("Error procesando audio de Hume:", err);
+      }
+    };
+
+    return () => {
+      onAudioReceivedRef.current = null;
+    };
+  }, [onAudioReceivedRef]);
 
   // Loop de animacion para HeadAudio
   useEffect(() => {
@@ -199,7 +282,7 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
       {/* Contenedor fijo para TalkingHead */}
       <div 
         ref={containerRef}
-        className="fixed top-0 left-0 w-full h-80 bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700"
+        className="fixed top-0 left-0 w-full h-[420px] bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700"
       >
         <div className="absolute bottom-2 right-4 text-white text-[10px] opacity-50">
           TalkingHead Active
@@ -207,7 +290,7 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
       </div>
 
       {/* Espaciador para compensar el div fijo */}
-      <div className="h-80 w-full" />
+      <div className="h-[420px] w-full" />
 
       {/* Contenido del Chat */}
       <div className="flex-1 p-6 max-w-4xl mx-auto w-full space-y-6">
@@ -303,6 +386,8 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
 
 export const HumeChat = () => {
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const onAudioReceivedRef = useRef<((msg: any) => void) | null>(null);
 
   useEffect(() => {
     const fetchToken = async () => {
@@ -330,8 +415,14 @@ export const HumeChat = () => {
   }
 
   return (
-    <VoiceProvider>
-      <ChatContent accessToken={accessToken} />
+    <VoiceProvider 
+      onAudioReceived={(msg) => {
+        if (onAudioReceivedRef.current) {
+          onAudioReceivedRef.current(msg);
+        }
+      }}
+    >
+      <ChatContent accessToken={accessToken} onAudioReceivedRef={onAudioReceivedRef} />
     </VoiceProvider>
   );
 };
