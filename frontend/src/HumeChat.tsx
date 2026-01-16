@@ -51,6 +51,7 @@ const ChatContent = ({
   const headAudioRef = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const nextStartTimeRef = useRef<number>(0);
+  const LOOKAHEAD_TIME = 0.1; // 100ms de margen para evitar gaps
 
   // Inicializar TalkingHead
   useEffect(() => {
@@ -154,16 +155,28 @@ const ChatContent = ({
         const source = ctx.createBufferSource();
         source.buffer = audioBuffer;
 
-        source.connect(ctx.destination);
-        source.connect(headAudio);
+        // GainNode para suavizar transiciones y evitar "pops"
+        const gainNode = ctx.createGain();
+        const fadeTime = 0.005; // 5ms de fade
+
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        gainNode.connect(headAudio);
 
         // Sincronizacion mas precisa
         const currentTime = ctx.currentTime;
         let startTime = nextStartTimeRef.current;
         
         if (startTime < currentTime) {
-          startTime = currentTime;
+          // Si estamos atrasados o es el primer chunk, añadimos el lookahead
+          startTime = currentTime + LOOKAHEAD_TIME;
         }
+
+        // Aplicar pequeños fades al inicio y final del buffer
+        gainNode.gain.setValueAtTime(0, startTime);
+        gainNode.gain.linearRampToValueAtTime(1, startTime + fadeTime);
+        gainNode.gain.setValueAtTime(1, startTime + audioBuffer.duration - fadeTime);
+        gainNode.gain.linearRampToValueAtTime(0, startTime + audioBuffer.duration);
 
         source.start(startTime);
         nextStartTimeRef.current = startTime + audioBuffer.duration;
