@@ -6,6 +6,6 @@ export default defineConfig({
   plugins: [react()],
   assetsInclude: ['**/*.glb'],
   optimizeDeps: {
-    exclude: ['@met4citizen/talkinghead']
+    exclude: ['@met4citizen/talkinghead', '@met4citizen/headaudio']
   }
 })

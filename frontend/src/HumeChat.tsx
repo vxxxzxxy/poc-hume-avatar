@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useVoice, VoiceProvider } from '@humeai/voice-react';
 import { Mic, MicOff } from 'lucide-react';
 import { TalkingHead } from '@met4citizen/talkinghead';
+import { HeadAudio } from '@met4citizen/headaudio/modules/headaudio.mjs';
 import juliaAvatarUrl from './assets/julia.glb';
 
 const ChatContent = ({ accessToken }: { accessToken: string }) => {
@@ -19,8 +20,12 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
 
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const headRef = useRef<any>(null); // Usamos any temporalmente para evitar problemas de tipos con la libreria externa
+  const headRef = useRef<any>(null); 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const headAudioRef = useRef<any>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
 
+  // Inicializar TalkingHead
   useEffect(() => {
     if (containerRef.current && !headRef.current) {
       const head = new TalkingHead(containerRef.current, {
@@ -40,6 +45,76 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
         console.error("Error al cargar el avatar:", err);
       });
     }
+  }, []);
+
+  // Inicializar HeadAudio
+  useEffect(() => {
+    const initHeadAudio = async () => {
+      try {
+        if (!audioContextRef.current) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+        }
+        
+        const ctx = audioContextRef.current;
+        await ctx.audioWorklet.addModule('/headaudio/headworklet.mjs');
+        
+        const node = new HeadAudio(ctx, {
+          processorOptions: {
+            visemeEventsEnabled: true
+          }
+        });
+        
+        await node.loadModel('/headaudio/model-en-mixed.bin');
+        
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        node.onviseme = (data: any) => {
+          // Callback de visemas detectados
+          if (data.viseme) {
+            // console.log("Visema:", data.viseme);
+          }
+        };
+
+        node.onvalue = (name: string, value: number) => {
+          // Sincronizar con TalkingHead
+          if (headRef.current) {
+            // Nota: TalkingHead aplica las expresiones/visemas
+            headRef.current.setExpression({ [name]: value });
+          }
+        };
+
+        headAudioRef.current = node;
+        node.start();
+        console.log("HeadAudio inicializado y listo");
+      } catch (err) {
+        console.error("Error inicializando HeadAudio:", err);
+      }
+    };
+
+    initHeadAudio();
+  }, []);
+
+  // Loop de animacion para HeadAudio
+  useEffect(() => {
+    let lastTime = performance.now();
+    let frameId: number;
+
+    const loop = (now: number) => {
+      const dt = now - lastTime;
+      lastTime = now;
+
+      if (headAudioRef.current && headAudioRef.current.isRunning) {
+        headAudioRef.current.update(dt);
+      }
+
+      frameId = requestAnimationFrame(loop);
+    };
+
+    frameId = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(frameId);
+    };
   }, []);
 
   const emotions = useMemo(() => {
@@ -63,6 +138,11 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
   }, [messages]);
 
   const handleToggleConnection = useCallback(async () => {
+    // Asegurar que el AudioContext este activo (requiere gesto de usuario)
+    if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+      await audioContextRef.current.resume();
+    }
+
     if (status.value === 'connected') {
       disconnect();
     } else {
