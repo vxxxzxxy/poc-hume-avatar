@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useVoice, VoiceProvider } from '@humeai/voice-react';
 import { Mic, MicOff } from 'lucide-react';
 
@@ -14,23 +14,24 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
     unmute,
     mute
   } = useVoice();
-  const [emotions, setEmotions] = useState<any>(null);
+  const emotions = useMemo(() => {
+    const msg = lastVoiceMessage as any;
+    if (msg?.type === 'user_message' || msg?.type === 'assistant_message') {
+      const expressionData = msg.models?.prosody?.scores;
+      if (expressionData) {
+        return Object.entries(expressionData)
+          .sort(([, a], [, b]) => (b as number) - (a as number))
+          .slice(0, 5) as [string, number][];
+      }
+    }
+    return null;
+  }, [lastVoiceMessage]);
 
   useEffect(() => {
     if (messages.length > 0) {
       console.log('Mensajes actuales:', messages);
     }
-
-    if (lastVoiceMessage?.type === 'user_message' || lastVoiceMessage?.type === 'assistant_message') {
-      const expressionData = lastVoiceMessage.models?.prosody?.scores;
-      if (expressionData) {
-        const topEmotions = Object.entries(expressionData)
-          .sort(([, a], [, b]) => (b as number) - (a as number))
-          .slice(0, 5);
-        setEmotions(topEmotions);
-      }
-    }
-  }, [lastVoiceMessage, messages]);
+  }, [messages]);
 
   const handleToggleConnection = useCallback(async () => {
     if (status.value === 'connected') {
@@ -50,10 +51,11 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
           configId: "a1f35828-410c-46bf-95e3-033dfd685aeb", 
         });
         console.log('Llamada a connect() completada');
-      } catch (err: any) {
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : 'Unknown error';
         console.error('--- ERROR EN CONEXIÓN ---');
-        console.error('Mensaje:', err.message);
-        alert(`Error: ${err.message}`);
+        console.error('Mensaje:', errorMessage);
+        alert(`Error: ${errorMessage}`);
       }
     }
   }, [status.value, connect, disconnect, accessToken]);
@@ -84,92 +86,109 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
   };
 
   return (
-    <div className="p-6 max-w-2xl mx-auto bg-white rounded-2xl shadow-xl space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold text-gray-800">Hume AI PoC</h2>
-        <div className={`px-4 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-          status.value === 'connected' ? 'bg-green-100 text-green-700' : 
-          status.value === 'connecting' ? 'bg-yellow-100 text-yellow-700' : 
-          'bg-red-100 text-red-700'
-        }`}>
-          {status.value}
+    <div className="w-full min-h-screen flex flex-col bg-white">
+      {/* Contenedor fijo para TalkingHead */}
+      <div className="fixed top-0 left-0 w-full h-80 bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700">
+        <canvas 
+          id="talkinghead-canvas" 
+          className="w-full h-full object-contain"
+        />
+        <div className="absolute bottom-2 right-4 text-white text-[10px] opacity-50">
+          TalkingHead Canvas
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleToggleConnection}
-            disabled={status.value === 'connecting'}
-            className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold transition-all ${
-              status.value === 'connected' 
-                ? 'bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-100' 
-                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-100'
-            } ${status.value === 'connecting' ? 'opacity-50 cursor-not-allowed' : ''}`}
-          >
-            {status.value === 'connected' ? <MicOff size={20} /> : <Mic size={20} />}
-            {status.value === 'connected' ? 'Finalizar' : status.value === 'connecting' ? 'Conectando...' : 'Iniciar Conversación'}
-          </button>
+      {/* Espaciador para compensar el div fijo */}
+      <div className="h-80 w-full" />
 
-          {status.value === 'connected' && (
+      {/* Contenido del Chat */}
+      <div className="flex-1 p-6 max-w-4xl mx-auto w-full space-y-6">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-bold text-gray-800">Hume AI PoC</h2>
+          <div className={`px-4 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+            status.value === 'connected' ? 'bg-green-100 text-green-700' : 
+            status.value === 'connecting' ? 'bg-yellow-100 text-yellow-700' : 
+            'bg-red-100 text-red-700'
+          }`}>
+            {status.value}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-3">
             <button
-              onClick={() => isMuted ? unmute() : mute()}
-              className={`p-3 rounded-xl border-2 transition-all ${
-                isMuted ? 'border-red-500 text-red-500 bg-red-50' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-              }`}
+              onClick={handleToggleConnection}
+              disabled={status.value === 'connecting'}
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold transition-all ${
+                status.value === 'connected' 
+                  ? 'bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-100' 
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-100'
+              } ${status.value === 'connecting' ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
-              {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
+              {status.value === 'connected' ? <MicOff size={20} /> : <Mic size={20} />}
+              {status.value === 'connected' ? 'Finalizar' : status.value === 'connecting' ? 'Conectando...' : 'Iniciar Conversación'}
             </button>
+
+            {status.value === 'connected' && (
+              <button
+                onClick={() => isMuted ? unmute() : mute()}
+                className={`p-3 rounded-xl border-2 transition-all ${
+                  isMuted ? 'border-red-500 text-red-500 bg-red-50' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
+              </button>
+            )}
+          </div>
+
+          {renderWaves()}
+          
+          {isMuted && status.value === 'connected' && (
+            <p className="text-center text-red-500 text-xs font-bold animate-pulse">
+              EL MICRÓFONO ESTÁ SILENCIADO
+            </p>
           )}
         </div>
 
-        {renderWaves()}
-        
-        {isMuted && status.value === 'connected' && (
-          <p className="text-center text-red-500 text-xs font-bold animate-pulse">
-            EL MICRÓFONO ESTÁ SILENCIADO
-          </p>
+        <div className="h-96 overflow-y-auto border border-gray-200 rounded-lg p-4 space-y-2 bg-gray-50">
+          {messages.map((msg, idx) => {
+            if (msg.type === 'user_message' || msg.type === 'assistant_message') {
+              const content = msg.type === 'user_message' ? msg.message.content : msg.message.content;
+              return (
+                <div key={idx} className={`p-2 rounded-lg ${msg.type === 'user_message' ? 'bg-blue-50 ml-12' : 'bg-gray-200 mr-12'}`}>
+                  <span className="font-bold text-xs uppercase block text-gray-500">
+                    {msg.type === 'user_message' ? 'Tú' : 'Hume'}
+                  </span>
+                  <p className="text-gray-800">{content}</p>
+                </div>
+              );
+            }
+            return null;
+          })}
+        </div>
+
+        {emotions && (
+          <div className="mt-4 pb-10">
+            <h3 className="text-sm font-semibold text-gray-600 mb-2">Emociones Detectadas:</h3>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+              {emotions.map(([emotion, score]: [string, number]) => (
+                <div key={emotion} className="flex items-center justify-between bg-gray-100 px-3 py-1 rounded-md">
+                  <span className="text-xs text-gray-700 capitalize">{emotion}</span>
+                  <div className="flex items-center gap-2">
+                    <div className="w-16 h-2 bg-gray-300 rounded-full overflow-hidden">
+                      <div 
+                        className="h-full bg-blue-500" 
+                        style={{ width: `${(score as number) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-[10px] font-mono">{(score as number).toFixed(2)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
-
-      <div className="h-64 overflow-y-auto border border-gray-200 rounded-lg p-4 space-y-2 bg-gray-50">
-        {messages.map((msg, idx) => {
-          if (msg.type === 'user_message' || msg.type === 'assistant_message') {
-            const content = msg.type === 'user_message' ? msg.message.content : msg.message.content;
-            return (
-              <div key={idx} className={`p-2 rounded-lg ${msg.type === 'user_message' ? 'bg-blue-50 ml-8' : 'bg-gray-200 mr-8'}`}>
-                <span className="font-bold text-xs uppercase block text-gray-500">
-                  {msg.type === 'user_message' ? 'Tú' : 'Hume'}
-                </span>
-                <p className="text-gray-800">{content}</p>
-              </div>
-            );
-          }
-          return null;
-        })}
-      </div>
-
-      {emotions && (
-        <div className="mt-4">
-          <h3 className="text-sm font-semibold text-gray-600 mb-2">Emociones Detectadas:</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {emotions.map(([emotion, score]: [string, number]) => (
-              <div key={emotion} className="flex items-center justify-between bg-gray-100 px-3 py-1 rounded-md">
-                <span className="text-xs text-gray-700 capitalize">{emotion}</span>
-                <div className="flex items-center gap-2">
-                  <div className="w-16 h-2 bg-gray-300 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-blue-500" 
-                      style={{ width: `${(score as number) * 100}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] font-mono">{(score as number).toFixed(2)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };
