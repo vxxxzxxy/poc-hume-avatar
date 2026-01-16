@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useVoice, VoiceProvider } from '@humeai/voice-react';
 import { Mic, MicOff } from 'lucide-react';
+import { TalkingHead } from '@met4citizen/talkinghead';
+import juliaAvatarUrl from './assets/julia.glb';
 
 const ChatContent = ({ accessToken }: { accessToken: string }) => {
   const { 
@@ -14,7 +16,34 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
     unmute,
     mute
   } = useVoice();
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const headRef = useRef<any>(null); // Usamos any temporalmente para evitar problemas de tipos con la libreria externa
+
+  useEffect(() => {
+    if (containerRef.current && !headRef.current) {
+      const head = new TalkingHead(containerRef.current, {
+        showSubtitles: false,
+        avatarIdle: true,
+        avatarMood: 'neutral'
+      });
+      headRef.current = head;
+
+      head.showAvatar({
+        url: juliaAvatarUrl,
+        body: 'F',
+        avatarMood: 'neutral'
+      }).then(() => {
+        console.log("Avatar cargado correctamente");
+      }).catch((err: Error) => {
+        console.error("Error al cargar el avatar:", err);
+      });
+    }
+  }, []);
+
   const emotions = useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const msg = lastVoiceMessage as any;
     if (msg?.type === 'user_message' || msg?.type === 'assistant_message') {
       const expressionData = msg.models?.prosody?.scores;
@@ -48,7 +77,7 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
         console.log('Llamando a connect() del SDK...');
         await connect({
           auth: { type: 'accessToken', value: accessToken },
-          configId: "a1f35828-410c-46bf-95e3-033dfd685aeb", 
+          configId: "ddf9006c-a862-411b-86c2-d68293910be2", 
         });
         console.log('Llamada a connect() completada');
       } catch (err) {
@@ -88,13 +117,12 @@ const ChatContent = ({ accessToken }: { accessToken: string }) => {
   return (
     <div className="w-full min-h-screen flex flex-col bg-white">
       {/* Contenedor fijo para TalkingHead */}
-      <div className="fixed top-0 left-0 w-full h-80 bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700">
-        <canvas 
-          id="talkinghead-canvas" 
-          className="w-full h-full object-contain"
-        />
+      <div 
+        ref={containerRef}
+        className="fixed top-0 left-0 w-full h-80 bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700"
+      >
         <div className="absolute bottom-2 right-4 text-white text-[10px] opacity-50">
-          TalkingHead Canvas
+          TalkingHead Active
         </div>
       </div>
 
