@@ -25,3 +25,11 @@ declare module '*.glb' {
   const src: string;
   export default src;
 }
+
+interface ImportMetaEnv {
+  readonly HUME_EVI_CONFIG_ID: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}

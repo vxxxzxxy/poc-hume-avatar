@@ -83,7 +83,8 @@ const ChatContent = ({
         if (!audioContextRef.current) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({
-            latencyHint: 'interactive'
+            latencyHint: 'interactive',
+            sampleRate: 48000
           });
         }
         
@@ -146,8 +147,8 @@ const ChatContent = ({
           float32Array[i] = int16Array[i] / 32768.0;
         }
 
-        // Hume linear16 es 16000Hz
-        const audioBuffer = ctx.createBuffer(1, float32Array.length, 16000);
+        // Hume por defecto envía 48000Hz en las versiones recientes de EVI
+        const audioBuffer = ctx.createBuffer(1, float32Array.length, 48000);
         audioBuffer.copyToChannel(float32Array, 0);
 
         const source = ctx.createBufferSource();
@@ -240,7 +241,7 @@ const ChatContent = ({
         console.log('Llamando a connect() del SDK...');
         await connect({
           auth: { type: 'accessToken', value: accessToken },
-          configId: "ddf9006c-a862-411b-86c2-d68293910be2", 
+          configId: import.meta.env.HUME_EVI_CONFIG_ID, 
         });
         console.log('Llamada a connect() completada');
       } catch (err) {

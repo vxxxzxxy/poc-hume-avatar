@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   assetsInclude: ['**/*.glb'],
+  envPrefix: ['VITE_', 'HUME_'],
   optimizeDeps: {
     exclude: ['@met4citizen/talkinghead', '@met4citizen/headaudio']
   }
