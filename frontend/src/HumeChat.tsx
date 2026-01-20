@@ -1,9 +1,8 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useVoice, VoiceProvider } from '@humeai/voice-react';
 import { Mic, MicOff } from 'lucide-react';
-import { TalkingHead } from '@met4citizen/talkinghead';
-import { HeadAudio } from '@met4citizen/headaudio/modules/headaudio.mjs';
-import juliaAvatarUrl from './assets/julia.glb';
+import { SimliAvatar } from './SimliAvatar';
+import type { SimliAvatarRef } from './SimliAvatar';
 
 // Utilidad para convertir base64 a ArrayBuffer
 const base64ToArrayBuffer = (base64: string) => {
@@ -14,6 +13,16 @@ const base64ToArrayBuffer = (base64: string) => {
     bytes[i] = binaryString.charCodeAt(i);
   }
   return bytes.buffer;
+};
+
+// Utilidad para convertir ArrayBuffer a Float32Array
+const arrayBufferToFloat32Array = (buffer: ArrayBuffer) => {
+  const int16Array = new Int16Array(buffer);
+  const float32Array = new Float32Array(int16Array.length);
+  for (let i = 0; i < int16Array.length; i++) {
+    float32Array[i] = int16Array[i] / 32768.0;
+  }
+  return float32Array;
 };
 
 const ChatContent = ({ 
@@ -44,86 +53,40 @@ const ChatContent = ({
     }
   }, [status.value, muteAudio]);
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const headRef = useRef<any>(null); 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const headAudioRef = useRef<any>(null);
+  const simliAvatarRef = useRef<SimliAvatarRef>(null);
+  const [isAvatarEnabled, setIsAvatarEnabled] = useState(true);
   const audioContextRef = useRef<AudioContext | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const LOOKAHEAD_TIME = 0.1; // 100ms de margen para evitar gaps
 
-  // Inicializar TalkingHead
+  // Inicializar AudioContext para Simli
   useEffect(() => {
-    if (containerRef.current && !headRef.current) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const head = new (TalkingHead as any)(containerRef.current, {
-        showSubtitles: false,
-        avatarIdle: true,
-        avatarMood: 'neutral',
-        cameraView: 'upper' // Vista de la cintura para arriba
-      });
-      headRef.current = head;
-
-      head.showAvatar({
-        url: juliaAvatarUrl,
-        body: 'F',
-        avatarMood: 'neutral'
-      }).then(() => {
-        console.log("Avatar cargado correctamente");
-      }).catch((err: Error) => {
-        console.error("Error al cargar el avatar:", err);
-      });
-    }
-  }, []);
-
-  // Inicializar HeadAudio
-  useEffect(() => {
-    const initHeadAudio = async () => {
+    const initAudioContext = async () => {
       try {
         if (!audioContextRef.current) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({
+          const AudioContextConstructor =
+            window.AudioContext ??
+            (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (!AudioContextConstructor) {
+            throw new Error('AudioContext no disponible en este navegador.');
+          }
+          audioContextRef.current = new AudioContextConstructor({
             latencyHint: 'interactive',
             sampleRate: 48000
           });
+
+          // Resume context if suspended (required by browsers)
+          if (audioContextRef.current.state === 'suspended') {
+            await audioContextRef.current.resume();
+          }
         }
-        
-        const ctx = audioContextRef.current;
-        await ctx.audioWorklet.addModule('/headaudio/headworklet.mjs');
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const node = new (HeadAudio as any)(ctx, {
-          processorOptions: {
-            visemeEventsEnabled: true
-          }
-        });
-        
-        await node.loadModel('/headaudio/model-en-mixed.bin');
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        node.onviseme = (data: any) => {
-          if (data.viseme !== undefined) {
-            // console.log("Visema detectado:", data.viseme);
-          }
-        };
-
-        node.onvalue = (name: string, value: number) => {
-          if (headRef.current && headRef.current.mtAvatar && headRef.current.mtAvatar[name]) {
-            // Forma correcta de actualizar blendshapes en TalkingHead segun HeadAudio README
-            Object.assign(headRef.current.mtAvatar[name], { newvalue: value, needsUpdate: true });
-          }
-        };
-
-        headAudioRef.current = node;
-        node.start();
-        console.log("HeadAudio inicializado y listo");
+        console.log("AudioContext inicializado para Simli");
       } catch (err) {
-        console.error("Error inicializando HeadAudio:", err);
+        console.error("Error inicializando AudioContext:", err);
       }
     };
 
-    initHeadAudio();
+    initAudioContext();
   }, []);
 
   // Manejador de audio de Hume (Audio Manual)
@@ -131,24 +94,24 @@ const ChatContent = ({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onAudioReceivedRef.current = async (msg: any) => {
       const ctx = audioContextRef.current;
-      const headAudio = headAudioRef.current;
 
-      if (!ctx || !headAudio || !msg.data) return;
+      if (!ctx || !msg.data) return;
 
       try {
         const arrayBuffer = base64ToArrayBuffer(msg.data);
-        const bufferToUse = arrayBuffer.byteLength % 2 === 0 
-          ? arrayBuffer 
+        const bufferToUse = arrayBuffer.byteLength % 2 === 0
+          ? arrayBuffer
           : arrayBuffer.slice(0, arrayBuffer.byteLength - 1);
 
-        const int16Array = new Int16Array(bufferToUse);
-        const float32Array = new Float32Array(int16Array.length);
-        
-        for (let i = 0; i < int16Array.length; i++) {
-          float32Array[i] = int16Array[i] / 32768.0;
+        // Convertir a Float32Array para Simli
+        const float32Array = arrayBufferToFloat32Array(bufferToUse);
+
+        // Enviar audio a Simli para lip-sync
+        if (simliAvatarRef.current) {
+          simliAvatarRef.current.sendAudioData(float32Array);
         }
 
-        // Hume por defecto envía 48000Hz en las versiones recientes de EVI
+        // También reproducir el audio normalmente
         const audioBuffer = ctx.createBuffer(1, float32Array.length, 48000);
         audioBuffer.copyToChannel(float32Array, 0);
 
@@ -161,12 +124,11 @@ const ChatContent = ({
 
         source.connect(gainNode);
         gainNode.connect(ctx.destination);
-        gainNode.connect(headAudio);
 
         // Sincronizacion mas precisa
         const currentTime = ctx.currentTime;
         let startTime = nextStartTimeRef.current;
-        
+
         if (startTime < currentTime) {
           // Si estamos atrasados o es el primer chunk, añadimos el lookahead
           startTime = currentTime + LOOKAHEAD_TIME;
@@ -191,28 +153,7 @@ const ChatContent = ({
     };
   }, [onAudioReceivedRef]);
 
-  // Loop de animacion para HeadAudio
-  useEffect(() => {
-    let lastTime = performance.now();
-    let frameId: number;
-
-    const loop = (now: number) => {
-      const dt = now - lastTime;
-      lastTime = now;
-
-      if (headAudioRef.current && headAudioRef.current.isRunning) {
-        headAudioRef.current.update(dt);
-      }
-
-      frameId = requestAnimationFrame(loop);
-    };
-
-    frameId = requestAnimationFrame(loop);
-
-    return () => {
-      cancelAnimationFrame(frameId);
-    };
-  }, []);
+  // Simli maneja su propia animación internamente, no necesitamos loop adicional
 
   const emotions = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -293,16 +234,35 @@ const ChatContent = ({
 
   return (
     <div className="w-full min-h-screen flex flex-col bg-white">
-      {/* Contenedor fijo para TalkingHead */}
-      <div 
-        ref={containerRef}
-        className="fixed top-0 left-0 w-full h-[420px] bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700"
-      >
+            {/* Contenedor fijo para SimliAvatar */}
+      <div className="fixed top-0 left-0 w-full h-[420px] bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700">
+        <SimliAvatar
+          ref={simliAvatarRef}
+          apiKey={import.meta.env.VITE_SIMLI_API_KEY}
+          avatarId={import.meta.env.VITE_SIMLI_AVATAR_ID}
+          enabled={isAvatarEnabled}
+          className="w-full h-full"
+        />
+        {/* PANEL DE CONTROL DE LLAVES (TEMPORAL) */}
+        <div className="absolute top-4 left-4 bg-black/80 p-3 text-[10px] text-white font-mono rounded border border-white/20 z-50">
+          <div className="font-bold border-b border-white/20 mb-1 pb-1">VITE ENV CHECK:</div>
+          API KEY: {import.meta.env.VITE_SIMLI_API_KEY ? "✅ CARGADA" : "❌ VACÍA"}<br/>
+          AVATAR ID: {import.meta.env.VITE_SIMLI_AVATAR_ID ? "✅ CARGADA" : "❌ VACÍA"}<br/>
+          CONFIG ID: {import.meta.env.HUME_EVI_CONFIG_ID ? "✅ CARGADA" : "❌ VACÍA"}
+        </div>
+        <div className="absolute top-4 right-4 z-50">
+          <button
+            onClick={() => setIsAvatarEnabled((prev) => !prev)}
+            className="bg-black/80 text-white text-[11px] px-3 py-1.5 rounded border border-white/20 hover:bg-black"
+          >
+            {isAvatarEnabled ? 'Apagar Avatar' : 'Encender Avatar'}
+          </button>
+        </div>
         <div className="absolute bottom-2 right-4 text-white text-[10px] opacity-50">
-          TalkingHead Active
+          Simli Avatar Active
         </div>
       </div>
-
+      
       {/* Espaciador para compensar el div fijo */}
       <div className="h-[420px] w-full" />
 

@@ -7,6 +7,6 @@ export default defineConfig({
   assetsInclude: ['**/*.glb'],
   envPrefix: ['VITE_', 'HUME_'],
   optimizeDeps: {
-    exclude: ['@met4citizen/talkinghead', '@met4citizen/headaudio']
+    include: ['@simli/simli-react']
   }
 })

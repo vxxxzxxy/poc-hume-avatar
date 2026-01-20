@@ -1,6 +1,6 @@
-# Hume AI PoC - Talking Head with EVI
+# Hume AI PoC - Simli Avatar with EVI
 
-This project is a Proof of Concept (PoC) that integrates the Hume AI API (Empathic Voice Interface - EVI) with an animated 3D avatar using `TalkingHead` and `HeadAudio`.
+This project is a Proof of Concept (PoC) that integrates the Hume AI API (Empathic Voice Interface - EVI) with an animated avatar using **Simli**.
 
 ## Project Structure
 
@@ -58,7 +58,14 @@ cd poc-hume
 3. Create a `.env` file in the root of the `frontend/` folder:
    ```env
    HUME_EVI_CONFIG_ID=your_config_EVI_id_here
+   VITE_SIMLI_API_KEY=your_simli_api_key_here
+   VITE_SIMLI_AVATAR_ID=your_simli_avatar_id_here
+   VITE_SIMLI_VOICE_ID=your_simli_voice_id_here  # Optional: uses Hume voice by default
    ```
+
+   **⚠️ Important**: The `.env` file must be created in the `frontend/` folder, not in the project root.
+
+   **📖 For detailed Simli setup instructions, see `frontend/SIMLI_SETUP.md`**
 4. Start the application in development mode:
    ```bash
    npm run dev
@@ -69,13 +76,13 @@ cd poc-hume
 
 1. Upon loading the page, the frontend will automatically request a token from the backend.
 2. Click on **"Start Conversation"**. You will be asked for permission to access the microphone.
-3. The avatar (Julia) will appear and start reacting to your voice once the connection with Hume AI is established.
+3. The **Simli avatar** will appear and start reacting to your voice once the connection with Hume AI is established.
 4. You can mute your microphone or end the conversation with the on-screen controls.
 5. Below the chat, you can see the emotions detected in real-time by Hume AI.
 
 ## Technologies Used
 
-- **Frontend**: React, Vite, TypeScript, Tailwind CSS, Three.js.
+- **Frontend**: React, Vite, TypeScript, Tailwind CSS.
 - **Backend**: Node.js, Express, dotenv.
 - **AI**: [Hume AI EVI](https://dev.hume.ai/docs/empathic-voice-interface-evi/overview).
-- **Animation**: [TalkingHead](https://github.com/met4citizen/TalkingHead) and [HeadAudio](https://github.com/met4citizen/HeadAudio).
+- **Avatar**: [Simli](https://www.simli.com/) - AI-powered avatars with real-time lip-sync.
