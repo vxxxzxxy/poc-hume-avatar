@@ -6,6 +6,7 @@ interface SimliAvatarProps {
   avatarId?: string;
   className?: string;
   enabled?: boolean;
+  playAudio?: boolean;
 }
 
 export interface SimliAvatarRef {
@@ -51,11 +52,25 @@ const float32ToPcm16 = (input: Float32Array) => {
   return new Uint8Array(buffer);
 };
 
+const applyEdgeFade = (input: Float32Array, fadeSamples: number) => {
+  const length = input.length;
+  if (length === 0 || fadeSamples <= 0) return input;
+  const fade = Math.min(fadeSamples, Math.floor(length / 2));
+  if (fade === 0) return input;
+  for (let i = 0; i < fade; i++) {
+    const gain = i / fade;
+    input[i] *= gain;
+    input[length - 1 - i] *= gain;
+  }
+  return input;
+};
+
 export const SimliAvatar = forwardRef<SimliAvatarRef, SimliAvatarProps>(({
   apiKey,
   avatarId,
   className = "",
   enabled = true,
+  playAudio = true,
 }, ref) => {
   const simliClientRef = useRef<SimliClient | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -84,7 +99,8 @@ export const SimliAvatar = forwardRef<SimliAvatarRef, SimliAvatarProps>(({
       }
 
       const downsampled = downsampleFloat32(float32, HUME_SAMPLE_RATE, SIMLI_SAMPLE_RATE);
-      const pcm16 = float32ToPcm16(downsampled);
+      const faded = applyEdgeFade(downsampled, 64);
+      const pcm16 = float32ToPcm16(faded);
       lastAudioTsRef.current = Date.now();
       simliClient.sendAudioData(pcm16);
     }
@@ -150,6 +166,11 @@ export const SimliAvatar = forwardRef<SimliAvatarRef, SimliAvatarProps>(({
             videoRef.current.muted = true;
             videoRef.current.play().catch(() => {});
           }
+          if (audioRef.current) {
+            audioRef.current.muted = !playAudio;
+            audioRef.current.volume = playAudio ? 1 : 0;
+            audioRef.current.play().catch(() => {});
+          }
           console.log('Simli avatar initialized successfully');
         };
         const onDisconnected = () => {
@@ -201,11 +222,41 @@ export const SimliAvatar = forwardRef<SimliAvatarRef, SimliAvatarProps>(({
       }
       setIsInitialized(false);
     };
-  }, [apiKey, avatarId, mediaReady, enabled]);
+  }, [apiKey, avatarId, mediaReady, enabled, playAudio]);
+
+  useEffect(() => {
+    if (!audioRef.current) return;
+    audioRef.current.muted = !playAudio;
+    audioRef.current.volume = playAudio ? 1 : 0;
+    if (playAudio) {
+      audioRef.current.play().catch(() => {});
+    }
+  }, [playAudio]);
+
+  useEffect(() => {
+    if (!enabled || !playAudio) return;
+    const ensureAudioPlays = () => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (audio.muted) {
+        audio.muted = false;
+      }
+      if (audio.volume === 0) {
+        audio.volume = 1;
+      }
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      }
+    };
+
+    ensureAudioPlays();
+    const intervalId = window.setInterval(ensureAudioPlays, 2000);
+    return () => window.clearInterval(intervalId);
+  }, [enabled, playAudio]);
 
   return (
     <div className={`simli-avatar-container ${className} flex items-center justify-center`}>
-      <div className="w-full h-full max-w-[900px] mx-auto flex items-center justify-center">
+      <div className="w-[512px] h-[512px] max-w-full max-h-full mx-auto flex items-center justify-center">
         <div className="relative w-full h-full bg-gray-900">
           <video
             ref={(el) => {
@@ -223,7 +274,7 @@ export const SimliAvatar = forwardRef<SimliAvatarRef, SimliAvatarProps>(({
               setMediaReady(Boolean(el && videoRef.current));
             }}
             autoPlay
-            muted
+            muted={!playAudio}
           />
           {!isInitialized && (
             <div className="absolute inset-0 flex items-center justify-center text-white">

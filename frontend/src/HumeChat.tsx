@@ -55,6 +55,7 @@ const ChatContent = ({
 
   const simliAvatarRef = useRef<SimliAvatarRef>(null);
   const [isAvatarEnabled, setIsAvatarEnabled] = useState(true);
+  const useSimliAudioOutput = true;
   const audioContextRef = useRef<AudioContext | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const LOOKAHEAD_TIME = 0.1; // 100ms de margen para evitar gaps
@@ -111,37 +112,39 @@ const ChatContent = ({
           simliAvatarRef.current.sendAudioData(float32Array);
         }
 
-        // También reproducir el audio normalmente
-        const audioBuffer = ctx.createBuffer(1, float32Array.length, 48000);
-        audioBuffer.copyToChannel(float32Array, 0);
+        if (!useSimliAudioOutput) {
+          // También reproducir el audio normalmente
+          const audioBuffer = ctx.createBuffer(1, float32Array.length, 48000);
+          audioBuffer.copyToChannel(float32Array, 0);
 
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
 
-        // GainNode para suavizar transiciones y evitar "pops"
-        const gainNode = ctx.createGain();
-        const fadeTime = 0.005; // 5ms de fade
+          // GainNode para suavizar transiciones y evitar "pops"
+          const gainNode = ctx.createGain();
+          const fadeTime = 0.005; // 5ms de fade
 
-        source.connect(gainNode);
-        gainNode.connect(ctx.destination);
+          source.connect(gainNode);
+          gainNode.connect(ctx.destination);
 
-        // Sincronizacion mas precisa
-        const currentTime = ctx.currentTime;
-        let startTime = nextStartTimeRef.current;
+          // Sincronizacion mas precisa
+          const currentTime = ctx.currentTime;
+          let startTime = nextStartTimeRef.current;
 
-        if (startTime < currentTime) {
-          // Si estamos atrasados o es el primer chunk, añadimos el lookahead
-          startTime = currentTime + LOOKAHEAD_TIME;
+          if (startTime < currentTime) {
+            // Si estamos atrasados o es el primer chunk, añadimos el lookahead
+            startTime = currentTime + LOOKAHEAD_TIME;
+          }
+
+          // Aplicar pequeños fades al inicio y final del buffer
+          gainNode.gain.setValueAtTime(0, startTime);
+          gainNode.gain.linearRampToValueAtTime(1, startTime + fadeTime);
+          gainNode.gain.setValueAtTime(1, startTime + audioBuffer.duration - fadeTime);
+          gainNode.gain.linearRampToValueAtTime(0, startTime + audioBuffer.duration);
+
+          source.start(startTime);
+          nextStartTimeRef.current = startTime + audioBuffer.duration;
         }
-
-        // Aplicar pequeños fades al inicio y final del buffer
-        gainNode.gain.setValueAtTime(0, startTime);
-        gainNode.gain.linearRampToValueAtTime(1, startTime + fadeTime);
-        gainNode.gain.setValueAtTime(1, startTime + audioBuffer.duration - fadeTime);
-        gainNode.gain.linearRampToValueAtTime(0, startTime + audioBuffer.duration);
-
-        source.start(startTime);
-        nextStartTimeRef.current = startTime + audioBuffer.duration;
 
       } catch (err) {
         console.error("Error procesando audio de Hume:", err);
@@ -151,7 +154,7 @@ const ChatContent = ({
     return () => {
       onAudioReceivedRef.current = null;
     };
-  }, [onAudioReceivedRef]);
+  }, [onAudioReceivedRef, useSimliAudioOutput]);
 
   // Simli maneja su propia animación internamente, no necesitamos loop adicional
 
@@ -235,12 +238,13 @@ const ChatContent = ({
   return (
     <div className="w-full min-h-screen flex flex-col bg-white">
             {/* Contenedor fijo para SimliAvatar */}
-      <div className="fixed top-0 left-0 w-full h-[420px] bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700">
+      <div className="fixed top-0 left-0 w-full h-[512px] bg-gray-900 z-10 flex items-center justify-center overflow-hidden border-b border-gray-700">
         <SimliAvatar
           ref={simliAvatarRef}
           apiKey={import.meta.env.VITE_SIMLI_API_KEY}
           avatarId={import.meta.env.VITE_SIMLI_AVATAR_ID}
           enabled={isAvatarEnabled}
+          playAudio={useSimliAudioOutput}
           className="w-full h-full"
         />
         {/* PANEL DE CONTROL DE LLAVES (TEMPORAL) */}
@@ -264,7 +268,7 @@ const ChatContent = ({
       </div>
       
       {/* Espaciador para compensar el div fijo */}
-      <div className="h-[420px] w-full" />
+      <div className="h-[512px] w-full" />
 
       {/* Contenido del Chat */}
       <div className="flex-1 p-6 max-w-4xl mx-auto w-full space-y-6">
